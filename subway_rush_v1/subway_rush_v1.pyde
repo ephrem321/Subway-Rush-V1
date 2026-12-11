@@ -27,12 +27,17 @@ scroll_offset = 0.0
 scroll_speed = 7.0
 score = 0
 coins = 0
+banked_coins = 0
 high_score = 0
+combo_count = 0
+combo_timer = 0
 near_miss_flash = 0
+shake_timer = 0
 game_over_reason = ""
 
 obstacles = []
 pickups = []
+particles = []
 spawn_cooldown = 35
 pickup_cooldown = 18
 
@@ -59,6 +64,26 @@ sprites = {
 }
 
 
+def load_progress():
+    global high_score, banked_coins, char_index
+    try:
+        lines = loadStrings("progress.txt")
+        if lines and len(lines) >= 2:
+            high_score = int(lines[0].strip())
+            banked_coins = int(lines[1].strip())
+        if lines and len(lines) >= 3:
+            char_index = int(lines[2].strip()) % len(CHARACTERS)
+    except Exception:
+        pass
+
+
+def save_progress():
+    try:
+        saveStrings("progress.txt", [str(high_score), str(banked_coins), str(char_index)])
+    except Exception:
+        pass
+
+
 def get_lane_x(lane_index):
     lane_width = float(width) / LANE_COUNT
     return lane_width * (lane_index + 0.5)
@@ -68,13 +93,34 @@ def get_player_height():
     return SLIDE_H if is_sliding else PLAYER_H
 
 
+def spawn_burst(x, y, col_r, col_g, col_b, count=14):
+    for _ in range(count):
+        ang = random(0, TWO_PI)
+        spd = random(2.0, 6.5)
+        particles.append({
+            "x": x,
+            "y": y,
+            "vx": cos(ang) * spd,
+            "vy": sin(ang) * spd,
+            "life": int(random(14, 26)),
+            "r": col_r,
+            "g": col_g,
+            "b": col_b
+        })
+
+
 def reset_entities():
-    global obstacles, pickups, spawn_cooldown, pickup_cooldown, active_timers, near_miss_flash
+    global obstacles, pickups, particles, spawn_cooldown, pickup_cooldown
+    global active_timers, near_miss_flash, combo_count, combo_timer, shake_timer
     obstacles = []
     pickups = []
+    particles = []
     spawn_cooldown = 35
     pickup_cooldown = 18
     near_miss_flash = 0
+    combo_count = 0
+    combo_timer = 0
+    shake_timer = 0
     for k in active_timers:
         active_timers[k] = 0
 
@@ -139,7 +185,7 @@ def load_game_sprites():
 
 
 def pick_safe_lane():
-    recent_lanes = [o["lane"] for o in obstacles if o["y"] < 140]
+    recent_lanes = [o["lane"] for o in obstacles if o["y"] < 145]
     candidates = [i for i in range(LANE_COUNT) if i not in recent_lanes]
     if candidates:
         return candidates[int(random(0, len(candidates)))]
@@ -148,21 +194,23 @@ def pick_safe_lane():
 
 def spawn_obstacle():
     lane = pick_safe_lane()
-    kind = int(random(0, 3))
+    kind = int(random(0, 4))
     if kind == 0:
-        obs = {"lane": lane, "y": -60.0, "w": 54, "h": 44, "kind": "barrier", "requires_slide": False, "passed": False}
+        obs = {"lane": lane, "y": -60.0, "w": 54, "h": 44, "kind": "barrier", "requires_slide": False, "passed": False, "extra_speed": 0.0}
     elif kind == 1:
-        obs = {"lane": lane, "y": -60.0, "w": 62, "h": 34, "kind": "overhead", "requires_slide": True, "passed": False}
+        obs = {"lane": lane, "y": -60.0, "w": 62, "h": 34, "kind": "overhead", "requires_slide": True, "passed": False, "extra_speed": 0.0}
+    elif kind == 2:
+        obs = {"lane": lane, "y": -140.0, "w": 66, "h": 130, "kind": "train", "requires_slide": False, "passed": False, "extra_speed": 0.0}
     else:
-        obs = {"lane": lane, "y": -140.0, "w": 66, "h": 130, "kind": "train", "requires_slide": False, "passed": False}
+        obs = {"lane": lane, "y": -150.0, "w": 66, "h": 130, "kind": "express train", "requires_slide": False, "passed": False, "extra_speed": 3.2}
     obstacles.append(obs)
 
 
 def spawn_pickup():
     lane = int(random(0, LANE_COUNT))
     if random(0, 1) < 0.78:
-        for step in range(3):
-            pickups.append({"lane": lane, "y": -30.0 - step * 34.0, "r": 14, "kind": "coin"})
+        for step in range(4):
+            pickups.append({"lane": lane, "y": -30.0 - step * 32.0, "r": 14, "kind": "coin"})
     else:
         pu_types = ["shield", "magnet", "x2", "shoes", "jet"]
         pu_kind = pu_types[int(random(0, len(pu_types)))]
@@ -170,14 +218,20 @@ def spawn_pickup():
 
 
 def trigger_game_over(reason):
-    global game_state, game_over_reason, high_score
+    global game_state, game_over_reason, high_score, banked_coins, shake_timer
     if active_timers["shield"] > 0:
         active_timers["shield"] = 0
+        shake_timer = 10
+        spawn_burst(player_x, player_y, 90, 220, 255, 18)
         return
     game_state = STATE_GAME_OVER
     game_over_reason = reason
+    shake_timer = 16
+    spawn_burst(player_x, player_y, 255, 95, 95, 24)
+    banked_coins += coins
     if int(score) > high_score:
         high_score = int(score)
+    save_progress()
 
 
 def draw_track():
@@ -211,26 +265,41 @@ def draw_track():
 
 
 def update_player():
-    global player_x, player_y, player_vy, on_ground, is_sliding, slide_timer, score, near_miss_flash
+    global player_x, player_y, player_vy, on_ground, is_sliding, slide_timer
+    global score, near_miss_flash, combo_timer, combo_count, shake_timer
 
     target_x = get_lane_x(current_lane)
     player_x = lerp(player_x, target_x, 0.28)
 
     if near_miss_flash > 0:
         near_miss_flash -= 1
+    if shake_timer > 0:
+        shake_timer -= 1
+    if combo_timer > 0:
+        combo_timer -= 1
+        if combo_timer <= 0:
+            combo_count = 0
 
-    if is_sliding:
-        slide_timer -= 1
-        if slide_timer <= 0:
-            is_sliding = False
+    if active_timers["jet"] > 0:
+        is_sliding = False
+        on_ground = False
+        player_vy = 0.0
+        player_y = lerp(player_y, ground_y - 135, 0.16)
+        if anim_tick % 6 == 0:
+            pickups.append({"lane": current_lane, "y": player_y - 90, "r": 14, "kind": "coin"})
+    else:
+        if is_sliding:
+            slide_timer -= 1
+            if slide_timer <= 0:
+                is_sliding = False
 
-    if not on_ground:
-        player_y += player_vy
-        player_vy += GRAVITY
-        if player_y >= ground_y:
-            player_y = ground_y
-            player_vy = 0.0
-            on_ground = True
+        if not on_ground:
+            player_y += player_vy
+            player_vy += GRAVITY
+            if player_y >= ground_y:
+                player_y = ground_y
+                player_vy = 0.0
+                on_ground = True
 
     if game_state == STATE_PLAYING:
         mult = 2 if active_timers["x2"] > 0 else 1
@@ -238,12 +307,13 @@ def update_player():
 
 
 def update_world():
-    global spawn_cooldown, pickup_cooldown, scroll_speed, score, coins, JUMP_VELOCITY, near_miss_flash
+    global spawn_cooldown, pickup_cooldown, scroll_speed, score, coins
+    global JUMP_VELOCITY, near_miss_flash, combo_count, combo_timer, shake_timer
 
     if game_state != STATE_PLAYING:
         return
 
-    scroll_speed = min(15.5, 7.0 + score * 0.002)
+    scroll_speed = min(16.0, 7.0 + score * 0.002)
     JUMP_VELOCITY = SUPER_JUMP_VELOCITY if active_timers["shoes"] > 0 else BASE_JUMP_VELOCITY
 
     for k in active_timers:
@@ -253,7 +323,7 @@ def update_world():
     spawn_cooldown -= 1
     if spawn_cooldown <= 0:
         spawn_obstacle()
-        spawn_cooldown = int(max(36, 78 - scroll_speed * 2.5))
+        spawn_cooldown = int(max(34, 78 - scroll_speed * 2.5))
 
     pickup_cooldown -= 1
     if pickup_cooldown <= 0:
@@ -265,7 +335,7 @@ def update_world():
     p_bottom = player_y + p_h / 2.0
 
     for obs in obstacles[:]:
-        obs["y"] += scroll_speed
+        obs["y"] += scroll_speed + obs["extra_speed"]
         obs_x = get_lane_x(obs["lane"])
         obs_top = obs["y"] - obs["h"] / 2.0
         obs_bottom = obs["y"] + obs["h"] / 2.0
@@ -281,6 +351,8 @@ def update_world():
         if same_lane and vert_hit:
             if active_timers["shield"] > 0:
                 active_timers["shield"] = 0
+                shake_timer = 10
+                spawn_burst(obs_x, obs["y"], 90, 220, 255, 16)
                 obstacles.remove(obs)
             else:
                 trigger_game_over("Hit " + obs["kind"] + "!")
@@ -293,31 +365,42 @@ def update_world():
                 score += 15 * mult
                 near_miss_flash = 18
 
-        if obs["y"] - obs["h"] / 2.0 > height + 40:
+        if obs["y"] - obs["h"] / 2.0 > height + 60:
             obstacles.remove(obs)
 
     for item in pickups[:]:
         item["y"] += scroll_speed
         ix = get_lane_x(item["lane"])
         if active_timers["magnet"] > 0 and item["kind"] == "coin":
-            ix = lerp(ix, player_x, 0.25)
-            item["y"] = lerp(item["y"], player_y, 0.18)
+            ix = lerp(ix, player_x, 0.28)
+            item["y"] = lerp(item["y"], player_y, 0.22)
 
         dist_sq = (player_x - ix) ** 2 + (player_y - item["y"]) ** 2
         hit_r = (PLAYER_W * 0.55 + item["r"]) ** 2
         if dist_sq <= hit_r:
             mult = 2 if active_timers["x2"] > 0 else 1
             if item["kind"] == "coin":
+                combo_count = min(5, combo_count + 1)
+                combo_timer = 75
                 coins += 1 * mult
-                score += 10 * mult
+                score += (10 * combo_count) * mult
+                spawn_burst(ix, item["y"], 255, 220, 70, 6)
             else:
                 active_timers[item["kind"]] = 300
                 score += 25 * mult
+                spawn_burst(ix, item["y"], 110, 230, 255, 12)
             pickups.remove(item)
             continue
 
         if item["y"] - item["r"] > height + 40:
             pickups.remove(item)
+
+    for pt in particles[:]:
+        pt["x"] += pt["vx"]
+        pt["y"] += pt["vy"]
+        pt["life"] -= 1
+        if pt["life"] <= 0:
+            particles.remove(pt)
 
 
 def get_active_character_sprite():
@@ -363,11 +446,13 @@ def draw_world_and_player():
     rectMode(CENTER)
     for obs in obstacles:
         ox = get_lane_x(obs["lane"])
-        if obs["kind"] == "train" and sprites["train"]:
+        if "train" in obs["kind"] and sprites["train"]:
             imageMode(CENTER)
             image(sprites["train"], ox, obs["y"], obs["w"], obs["h"])
         else:
-            if obs["kind"] == "train":
+            if obs["kind"] == "express train":
+                fill(255, 85, 45)
+            elif obs["kind"] == "train":
                 fill(210, 65, 65)
             elif obs["kind"] == "overhead":
                 fill(235, 155, 45)
@@ -379,7 +464,7 @@ def draw_world_and_player():
     for item in pickups:
         ix = get_lane_x(item["lane"])
         if active_timers["magnet"] > 0 and item["kind"] == "coin":
-            ix = lerp(ix, player_x, 0.25)
+            ix = lerp(ix, player_x, 0.28)
         if item["kind"] == "coin" and sprites["coin"]:
             imageMode(CENTER)
             image(sprites["coin"], ix, item["y"], item["r"] * 2, item["r"] * 2)
@@ -394,6 +479,11 @@ def draw_world_and_player():
             else:
                 fill(110, 220, 255)
                 rect(ix, item["y"], item["r"] * 1.8, item["r"] * 1.8, 6)
+
+    noStroke()
+    for pt in particles:
+        fill(pt["r"], pt["g"], pt["b"], min(255, pt["life"] * 14))
+        ellipse(pt["x"], pt["y"], 6, 6)
 
     spr = get_active_character_sprite()
     h = get_player_height()
@@ -432,14 +522,16 @@ def draw_hud():
     textSize(18)
     textAlign(LEFT, TOP)
     text("SCORE: " + str(int(score)), 28, 20)
-    text("COINS: " + str(coins), 28, 44)
+    combo_label = " (x" + str(combo_count) + ")" if combo_count > 1 else ""
+    text("COINS: " + str(coins) + combo_label, 28, 44)
 
+    y_hud = 70
     if near_miss_flash > 0:
         fill(130, 255, 185)
         textSize(15)
-        text("NEAR MISS +15", 28, 68)
+        text("NEAR MISS +15", 28, y_hud)
+        y_hud += 22
 
-    y_hud = 92 if near_miss_flash > 0 else 72
     textSize(14)
     for k in active_timers:
         if active_timers[k] > 0:
@@ -450,7 +542,8 @@ def draw_hud():
     fill(210, 220, 240)
     textAlign(RIGHT, TOP)
     textSize(14)
-    text("RUNNER: " + CHARACTERS[char_index].upper() + " [C] | BEST: " + str(high_score), width - 26, 20)
+    text("RUNNER: " + CHARACTERS[char_index].upper() + " [C]", width - 26, 20)
+    text("BEST: " + str(high_score) + " | BANK: " + str(banked_coins), width - 26, 40)
 
     if game_state == STATE_MENU:
         fill(0, 0, 0, 150)
@@ -459,14 +552,16 @@ def draw_hud():
         fill(255, 255, 255)
         textSize(34)
         textAlign(CENTER, CENTER)
-        text("SUBWAY RUSH V1", width / 2.0, height / 2.0 - 65)
-        textSize(17)
+        text("SUBWAY RUSH V1", width / 2.0, height / 2.0 - 70)
+        textSize(16)
         fill(180, 220, 255)
-        text("A/D or Left/Right: Move   W/Up/Space: Jump", width / 2.0, height / 2.0 - 10)
-        text("S/Down: Slide   C: Runner   P: Pause", width / 2.0, height / 2.0 + 18)
+        text("A/D or Left/Right: Move   W/Up/Space: Jump", width / 2.0, height / 2.0 - 15)
+        text("S/Down: Slide   C: Runner   P: Pause", width / 2.0, height / 2.0 + 13)
+        fill(255, 225, 110)
+        text("Best Score: " + str(high_score) + "   Banked Coins: " + str(banked_coins), width / 2.0, height / 2.0 + 44)
         fill(120, 245, 175)
         textSize(20)
-        text("Press ENTER or SPACE to Start", width / 2.0, height / 2.0 + 68)
+        text("Press ENTER or SPACE to Start", width / 2.0, height / 2.0 + 86)
 
     elif game_state == STATE_PAUSED:
         fill(0, 0, 0, 150)
@@ -487,17 +582,20 @@ def draw_hud():
         fill(255, 90, 90)
         textSize(32)
         textAlign(CENTER, CENTER)
-        text("GAME OVER", width / 2.0, height / 2.0 - 30)
+        text("GAME OVER", width / 2.0, height / 2.0 - 40)
         fill(240, 244, 255)
         textSize(18)
-        text(game_over_reason if game_over_reason else "Press R to restart", width / 2.0, height / 2.0 + 12)
-        text("Press R to restart", width / 2.0, height / 2.0 + 42)
+        text(game_over_reason if game_over_reason else "Crash!", width / 2.0, height / 2.0)
+        text("Score: " + str(int(score)) + "   Coins: +" + str(coins), width / 2.0, height / 2.0 + 30)
+        fill(120, 245, 175)
+        text("Press R to restart", width / 2.0, height / 2.0 + 64)
 
 
 def setup():
     global ground_y, pursuer_x
     size(480, 720)
     ground_y = height - 135
+    load_progress()
     load_game_sprites()
     reset_entities()
     pursuer_x = get_lane_x(current_lane)
@@ -506,12 +604,16 @@ def setup():
 def draw():
     global anim_tick
     anim_tick += 1
+    pushMatrix()
+    if shake_timer > 0:
+        translate(random(-5, 5), random(-5, 5))
     draw_track()
     if game_state == STATE_PLAYING:
         update_player()
         update_world()
     draw_pursuers()
     draw_world_and_player()
+    popMatrix()
     draw_hud()
 
 
@@ -520,6 +622,7 @@ def keyPressed():
 
     if key == 'c' or key == 'C':
         char_index = (char_index + 1) % len(CHARACTERS)
+        save_progress()
         return
 
     if game_state == STATE_MENU:
