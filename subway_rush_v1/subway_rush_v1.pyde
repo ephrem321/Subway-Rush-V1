@@ -15,9 +15,9 @@ slide_timer = 0
 SLIDE_DURATION = 26
 
 GRAVITY = 0.92
-JUMP_VELOCITY = -16.5
 BASE_JUMP_VELOCITY = -16.5
 SUPER_JUMP_VELOCITY = -20.5
+JUMP_VELOCITY = BASE_JUMP_VELOCITY
 PLAYER_W = 44
 PLAYER_H = 64
 SLIDE_H = 34
@@ -29,6 +29,33 @@ coins = 0
 high_score = 0
 game_over_reason = ""
 
+obstacles = []
+pickups = []
+spawn_cooldown = 35
+pickup_cooldown = 20
+
+active_timers = {
+    "shield": 0,
+    "magnet": 0,
+    "x2": 0,
+    "shoes": 0,
+    "jet": 0
+}
+
+CHARACTERS = ["ava", "luna", "max", "rio", "zane"]
+char_index = 0
+anim_tick = 0
+pursuer_x = 0.0
+
+sprites = {
+    "coin": None,
+    "train": None,
+    "pu": {},
+    "chars": {},
+    "police": [],
+    "dog": []
+}
+
 
 def get_lane_x(lane_index):
     lane_width = float(width) / LANE_COUNT
@@ -39,10 +66,20 @@ def get_player_height():
     return SLIDE_H if is_sliding else PLAYER_H
 
 
-def reset_core_state():
+def reset_entities():
+    global obstacles, pickups, spawn_cooldown, pickup_cooldown, active_timers
+    obstacles = []
+    pickups = []
+    spawn_cooldown = 35
+    pickup_cooldown = 20
+    for k in active_timers:
+        active_timers[k] = 0
+
+
+def reset_game():
     global game_state, current_lane, player_x, player_y, player_vy
     global on_ground, is_sliding, slide_timer, scroll_offset, scroll_speed
-    global score, coins, game_over_reason
+    global score, coins, game_over_reason, JUMP_VELOCITY
 
     game_state = STATE_PLAYING
     current_lane = 1
@@ -54,20 +91,85 @@ def reset_core_state():
     slide_timer = 0
     scroll_offset = 0.0
     scroll_speed = 7.0
+    JUMP_VELOCITY = BASE_JUMP_VELOCITY
     score = 0
     coins = 0
     game_over_reason = ""
+    reset_entities()
 
 
-def setup():
-    global player_x, player_y, ground_y
-    size(480, 720)
-    ground_y = height - 135
-    reset_core_state()
+def safe_load(filename):
+    try:
+        img = loadImage(filename)
+        return img if img and img.width > 0 else None
+    except Exception:
+        return None
+
+
+def load_game_sprites():
+    sprites["coin"] = safe_load("coin.png")
+    sprites["train"] = safe_load("train_front.png")
+    for pu_name in ["jet", "magnet", "shield", "shoes", "x2"]:
+        sprites["pu"][pu_name] = safe_load("pu_" + pu_name + ".png")
+
+    for cname in CHARACTERS:
+        run_frames = []
+        for idx in range(1, 5):
+            f = safe_load(cname + "_run" + str(idx) + ".png")
+            if f:
+                run_frames.append(f)
+        sprites["chars"][cname] = {
+            "front": safe_load(cname + "_front.png"),
+            "run": run_frames,
+            "jump": safe_load(cname + "_jump.png"),
+            "slide": safe_load(cname + "_slide.png")
+        }
+
+    for idx in range(1, 5):
+        pf = safe_load("police_run" + str(idx) + ".png")
+        if pf:
+            sprites["police"].append(pf)
+    for idx in range(1, 3):
+        df = safe_load("dog_run" + str(idx) + ".png")
+        if df:
+            sprites["dog"].append(df)
+
+
+def spawn_obstacle():
+    lane = int(random(0, LANE_COUNT))
+    kind = int(random(0, 3))
+    if kind == 0:
+        obs = {"lane": lane, "y": -60.0, "w": 54, "h": 44, "kind": "barrier", "requires_slide": False}
+    elif kind == 1:
+        obs = {"lane": lane, "y": -60.0, "w": 62, "h": 34, "kind": "overhead", "requires_slide": True}
+    else:
+        obs = {"lane": lane, "y": -140.0, "w": 66, "h": 130, "kind": "train", "requires_slide": False}
+    obstacles.append(obs)
+
+
+def spawn_pickup():
+    lane = int(random(0, LANE_COUNT))
+    if random(0, 1) < 0.78:
+        pickups.append({"lane": lane, "y": -30.0, "r": 14, "kind": "coin"})
+    else:
+        pu_types = ["shield", "magnet", "x2", "shoes", "jet"]
+        pu_kind = pu_types[int(random(0, len(pu_types)))]
+        pickups.append({"lane": lane, "y": -30.0, "r": 18, "kind": pu_kind})
+
+
+def trigger_game_over(reason):
+    global game_state, game_over_reason, high_score
+    if active_timers["shield"] > 0:
+        active_timers["shield"] = 0
+        return
+    game_state = STATE_GAME_OVER
+    game_over_reason = reason
+    if int(score) > high_score:
+        high_score = int(score)
 
 
 def draw_track():
-    global scroll_offset, scroll_speed
+    global scroll_offset
     lane_width = float(width) / LANE_COUNT
     background(24, 28, 38)
 
@@ -119,131 +221,80 @@ def update_player():
         score += 0.25
 
 
-def draw_player():
-    h = get_player_height()
-    feet_y = ground_y + PLAYER_H / 2.0
-    draw_y = feet_y - h / 2.0 if is_sliding else player_y
-
-    rectMode(CENTER)
-    noStroke()
-    fill(0, 0, 0, 75)
-    ellipse(player_x, feet_y + 6, PLAYER_W * 0.9, 14)
-
-    if is_sliding:
-        fill(255, 196, 64)
-    elif not on_ground:
-        fill(110, 235, 175)
-    else:
-        fill(64, 196, 255)
-    rect(player_x, draw_y, PLAYER_W, h, 8)
-
-
-def draw_hud():
-    fill(240, 244, 255)
-    textSize(18)
-    textAlign(LEFT, TOP)
-    text("SCORE: " + str(int(score)), 28, 20)
-    text("COINS: " + str(coins), 28, 44)
-
-    if game_state == STATE_GAME_OVER:
-        fill(0, 0, 0, 165)
-        rectMode(CORNER)
-        rect(0, 0, width, height)
-        fill(255, 90, 90)
-        textSize(32)
-        textAlign(CENTER, CENTER)
-        text("GAME OVER", width / 2.0, height / 2.0 - 30)
-        fill(240, 244, 255)
-        textSize(18)
-        text(game_over_reason if game_over_reason else "Press R to restart", width / 2.0, height / 2.0 + 12)
-        text("Press R to restart", width / 2.0, height / 2.0 + 42)
-
-
-def draw():
-    draw_track()
-    if game_state == STATE_PLAYING:
-        update_player()
-    draw_player()
-    draw_hud()
-
-
-def keyPressed():
-    global current_lane, player_vy, on_ground, is_sliding, slide_timer
-
-    if (key == 'r' or key == 'R') and game_state == STATE_GAME_OVER:
-        reset_core_state()
-        return
+def update_world():
+    global spawn_cooldown, pickup_cooldown, scroll_speed, score, coins, JUMP_VELOCITY
 
     if game_state != STATE_PLAYING:
         return
 
-    if keyCode == LEFT or key == 'a' or key == 'A':
-        if current_lane > 0:
-            current_lane -= 1
-    elif keyCode == RIGHT or key == 'd' or key == 'D':
-        if current_lane < LANE_COUNT - 1:
-            current_lane += 1
-    elif (keyCode == UP or key == 'w' or key == 'W' or key == ' ') and on_ground:
-        is_sliding = False
-        slide_timer = 0
-        player_vy = JUMP_VELOCITY
-        on_ground = False
-    elif keyCode == DOWN or key == 's' or key == 'S':
-        if not on_ground:
-            player_vy = max(player_vy + 9.0, 12.0)
-        is_sliding = True
-        slide_timer = SLIDE_DURATION
+    scroll_speed = min(15.0, 7.0 + score * 0.002)
+    JUMP_VELOCITY = SUPER_JUMP_VELOCITY if active_timers["shoes"] > 0 else BASE_JUMP_VELOCITY
 
-CHARACTERS = ["ava", "luna", "max", "rio", "zane"]
-char_index = 0
-anim_tick = 0
-pursuer_x = 0.0
+    for k in active_timers:
+        if active_timers[k] > 0:
+            active_timers[k] -= 1
 
-sprites = {
-    "coin": None,
-    "train": None,
-    "pu": {},
-    "chars": {},
-    "police": [],
-    "dog": []
-}
+    spawn_cooldown -= 1
+    if spawn_cooldown <= 0:
+        spawn_obstacle()
+        spawn_cooldown = int(max(36, 78 - scroll_speed * 2.5))
 
+    pickup_cooldown -= 1
+    if pickup_cooldown <= 0:
+        spawn_pickup()
+        pickup_cooldown = 24
 
-def safe_load(filename):
-    try:
-        img = loadImage(filename)
-        return img if img and img.width > 0 else None
-    except Exception:
-        return None
+    p_h = get_player_height()
+    p_top = player_y - p_h / 2.0
+    p_bottom = player_y + p_h / 2.0
 
+    for obs in obstacles[:]:
+        obs["y"] += scroll_speed
+        obs_x = get_lane_x(obs["lane"])
+        obs_top = obs["y"] - obs["h"] / 2.0
+        obs_bottom = obs["y"] + obs["h"] / 2.0
 
-def load_game_sprites():
-    sprites["coin"] = safe_load("coin.png")
-    sprites["train"] = safe_load("train_front.png")
-    for pu_name in ["jet", "magnet", "shield", "shoes", "x2"]:
-        sprites["pu"][pu_name] = safe_load("pu_" + pu_name + ".png")
+        same_lane = abs(player_x - obs_x) < (PLAYER_W * 0.45 + obs["w"] * 0.45)
+        vert_hit = (p_bottom > obs_top + 6) and (p_top < obs_bottom - 6)
 
-    for cname in CHARACTERS:
-        run_frames = []
-        for idx in range(1, 5):
-            f = safe_load(cname + "_run" + str(idx) + ".png")
-            if f:
-                run_frames.append(f)
-        sprites["chars"][cname] = {
-            "front": safe_load(cname + "_front.png"),
-            "run": run_frames,
-            "jump": safe_load(cname + "_jump.png"),
-            "slide": safe_load(cname + "_slide.png")
-        }
+        if obs["requires_slide"] and is_sliding:
+            vert_hit = False
+        if active_timers["jet"] > 0:
+            vert_hit = False
 
-    for idx in range(1, 5):
-        pf = safe_load("police_run" + str(idx) + ".png")
-        if pf:
-            sprites["police"].append(pf)
-    for idx in range(1, 3):
-        df = safe_load("dog_run" + str(idx) + ".png")
-        if df:
-            sprites["dog"].append(df)
+        if same_lane and vert_hit:
+            if active_timers["shield"] > 0:
+                active_timers["shield"] = 0
+                obstacles.remove(obs)
+            else:
+                trigger_game_over("Hit " + obs["kind"] + "!")
+                break
+
+        if obs["y"] - obs["h"] / 2.0 > height + 40:
+            obstacles.remove(obs)
+
+    for item in pickups[:]:
+        item["y"] += scroll_speed
+        ix = get_lane_x(item["lane"])
+        if active_timers["magnet"] > 0 and item["kind"] == "coin":
+            ix = lerp(ix, player_x, 0.25)
+            item["y"] = lerp(item["y"], player_y, 0.18)
+
+        dist_sq = (player_x - ix) ** 2 + (player_y - item["y"]) ** 2
+        hit_r = (PLAYER_W * 0.55 + item["r"]) ** 2
+        if dist_sq <= hit_r:
+            mult = 2 if active_timers["x2"] > 0 else 1
+            if item["kind"] == "coin":
+                coins += 1 * mult
+                score += 10 * mult
+            else:
+                active_timers[item["kind"]] = 300
+                score += 25 * mult
+            pickups.remove(item)
+            continue
+
+        if item["y"] - item["r"] > height + 40:
+            pickups.remove(item)
 
 
 def get_active_character_sprite():
@@ -285,16 +336,103 @@ def draw_pursuers():
         rect(pursuer_x + 28, base_y + 8, 28, 24, 5)
 
 
-_orig_setup = setup
-_orig_draw = draw
-_orig_keyPressed = keyPressed
+def draw_world_and_player():
+    rectMode(CENTER)
+    for obs in obstacles:
+        ox = get_lane_x(obs["lane"])
+        if obs["kind"] == "train" and sprites["train"]:
+            imageMode(CENTER)
+            image(sprites["train"], ox, obs["y"], obs["w"], obs["h"])
+        else:
+            if obs["kind"] == "train":
+                fill(210, 65, 65)
+            elif obs["kind"] == "overhead":
+                fill(235, 155, 45)
+            else:
+                fill(190, 85, 150)
+            noStroke()
+            rect(ox, obs["y"], obs["w"], obs["h"], 6)
+
+    for item in pickups:
+        ix = get_lane_x(item["lane"])
+        if active_timers["magnet"] > 0 and item["kind"] == "coin":
+            ix = lerp(ix, player_x, 0.25)
+        if item["kind"] == "coin" and sprites["coin"]:
+            imageMode(CENTER)
+            image(sprites["coin"], ix, item["y"], item["r"] * 2, item["r"] * 2)
+        elif item["kind"] != "coin" and sprites["pu"].get(item["kind"]):
+            imageMode(CENTER)
+            image(sprites["pu"][item["kind"]], ix, item["y"], item["r"] * 2, item["r"] * 2)
+        else:
+            noStroke()
+            if item["kind"] == "coin":
+                fill(255, 215, 60)
+                ellipse(ix, item["y"], item["r"] * 1.8, item["r"] * 1.8)
+            else:
+                fill(110, 220, 255)
+                rect(ix, item["y"], item["r"] * 1.8, item["r"] * 1.8, 6)
+
+    spr = get_active_character_sprite()
+    h = get_player_height()
+    feet_y = ground_y + PLAYER_H / 2.0
+    draw_y = feet_y - h / 2.0 if is_sliding else player_y
+
+    if spr:
+        imageMode(CENTER)
+        image(spr, player_x, draw_y, PLAYER_W + 10, h + 10)
+    else:
+        noStroke()
+        fill(0, 0, 0, 75)
+        ellipse(player_x, feet_y + 6, PLAYER_W * 0.9, 14)
+        if is_sliding:
+            fill(255, 196, 64)
+        elif not on_ground:
+            fill(110, 235, 175)
+        else:
+            fill(64, 196, 255)
+        rect(player_x, draw_y, PLAYER_W, h, 8)
+
+
+def draw_hud():
+    fill(240, 244, 255)
+    textSize(18)
+    textAlign(LEFT, TOP)
+    text("SCORE: " + str(int(score)), 28, 20)
+    text("COINS: " + str(coins), 28, 44)
+
+    y_hud = 72
+    textSize(14)
+    for k in active_timers:
+        if active_timers[k] > 0:
+            fill(140, 245, 200)
+            text(k.upper() + ": " + str(int(active_timers[k] / 60.0) + 1) + "s", 28, y_hud)
+            y_hud += 20
+
+    fill(210, 220, 240)
+    textAlign(RIGHT, TOP)
+    textSize(14)
+    text("RUNNER: " + CHARACTERS[char_index].upper() + " [C] | BEST: " + str(high_score), width - 26, 20)
+
+    if game_state == STATE_GAME_OVER:
+        fill(0, 0, 0, 165)
+        rectMode(CORNER)
+        rect(0, 0, width, height)
+        fill(255, 90, 90)
+        textSize(32)
+        textAlign(CENTER, CENTER)
+        text("GAME OVER", width / 2.0, height / 2.0 - 30)
+        fill(240, 244, 255)
+        textSize(18)
+        text(game_over_reason if game_over_reason else "Press R to restart", width / 2.0, height / 2.0 + 12)
+        text("Press R to restart", width / 2.0, height / 2.0 + 42)
 
 
 def setup():
-    global pursuer_x
-    _orig_setup()
+    global ground_y, pursuer_x
+    size(480, 720)
+    ground_y = height - 135
     load_game_sprites()
-    reset_entities()
+    reset_game()
     pursuer_x = player_x
 
 
@@ -304,35 +442,10 @@ def draw():
     draw_track()
     if game_state == STATE_PLAYING:
         update_player()
-        update_part2()
+        update_world()
     draw_pursuers()
-    draw_part2()
-
-    spr = get_active_character_sprite()
-    if spr:
-        h = get_player_height()
-        feet_y = ground_y + PLAYER_H / 2.0
-        draw_y = feet_y - h / 2.0 if is_sliding else player_y
-        imageMode(CENTER)
-        image(spr, player_x, draw_y, PLAYER_W + 10, h + 10)
-    else:
-        draw_player()
-
+    draw_world_and_player()
     draw_hud()
-    fill(210, 220, 240)
-    textAlign(RIGHT, TOP)
-    textSize(14)
-    text("RUNNER: " + CHARACTERS[char_index].upper() + " [C] | BEST: " + str(high_score), width - 26, 20)
-
-
-def keyPressed():
-    global char_index
-    if key == 'c' or key == 'C':
-        char_index = (char_index + 1) % len(CHARACTERS)
-        return
-    if (key == 'r' or key == 'R') and game_state == STATE_GAME_OVER:
-        reset_entities()
-    _orig_keyPressed()
 
 
 def keyPressed():
@@ -343,8 +456,7 @@ def keyPressed():
         return
 
     if (key == 'r' or key == 'R') and game_state == STATE_GAME_OVER:
-        reset_core_state()
-        reset_entities()
+        reset_game()
         return
 
     if game_state != STATE_PLAYING:
