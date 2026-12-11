@@ -1,9 +1,10 @@
 LANE_COUNT = 3
 STATE_MENU = 0
 STATE_PLAYING = 1
-STATE_GAME_OVER = 2
+STATE_PAUSED = 2
+STATE_GAME_OVER = 3
 
-game_state = STATE_PLAYING
+game_state = STATE_MENU
 current_lane = 1
 player_x = 0.0
 player_y = 0.0
@@ -27,12 +28,13 @@ scroll_speed = 7.0
 score = 0
 coins = 0
 high_score = 0
+near_miss_flash = 0
 game_over_reason = ""
 
 obstacles = []
 pickups = []
 spawn_cooldown = 35
-pickup_cooldown = 20
+pickup_cooldown = 18
 
 active_timers = {
     "shield": 0,
@@ -67,16 +69,17 @@ def get_player_height():
 
 
 def reset_entities():
-    global obstacles, pickups, spawn_cooldown, pickup_cooldown, active_timers
+    global obstacles, pickups, spawn_cooldown, pickup_cooldown, active_timers, near_miss_flash
     obstacles = []
     pickups = []
     spawn_cooldown = 35
-    pickup_cooldown = 20
+    pickup_cooldown = 18
+    near_miss_flash = 0
     for k in active_timers:
         active_timers[k] = 0
 
 
-def reset_game():
+def start_new_run():
     global game_state, current_lane, player_x, player_y, player_vy
     global on_ground, is_sliding, slide_timer, scroll_offset, scroll_speed
     global score, coins, game_over_reason, JUMP_VELOCITY
@@ -135,22 +138,31 @@ def load_game_sprites():
             sprites["dog"].append(df)
 
 
+def pick_safe_lane():
+    recent_lanes = [o["lane"] for o in obstacles if o["y"] < 140]
+    candidates = [i for i in range(LANE_COUNT) if i not in recent_lanes]
+    if candidates:
+        return candidates[int(random(0, len(candidates)))]
+    return int(random(0, LANE_COUNT))
+
+
 def spawn_obstacle():
-    lane = int(random(0, LANE_COUNT))
+    lane = pick_safe_lane()
     kind = int(random(0, 3))
     if kind == 0:
-        obs = {"lane": lane, "y": -60.0, "w": 54, "h": 44, "kind": "barrier", "requires_slide": False}
+        obs = {"lane": lane, "y": -60.0, "w": 54, "h": 44, "kind": "barrier", "requires_slide": False, "passed": False}
     elif kind == 1:
-        obs = {"lane": lane, "y": -60.0, "w": 62, "h": 34, "kind": "overhead", "requires_slide": True}
+        obs = {"lane": lane, "y": -60.0, "w": 62, "h": 34, "kind": "overhead", "requires_slide": True, "passed": False}
     else:
-        obs = {"lane": lane, "y": -140.0, "w": 66, "h": 130, "kind": "train", "requires_slide": False}
+        obs = {"lane": lane, "y": -140.0, "w": 66, "h": 130, "kind": "train", "requires_slide": False, "passed": False}
     obstacles.append(obs)
 
 
 def spawn_pickup():
     lane = int(random(0, LANE_COUNT))
     if random(0, 1) < 0.78:
-        pickups.append({"lane": lane, "y": -30.0, "r": 14, "kind": "coin"})
+        for step in range(3):
+            pickups.append({"lane": lane, "y": -30.0 - step * 34.0, "r": 14, "kind": "coin"})
     else:
         pu_types = ["shield", "magnet", "x2", "shoes", "jet"]
         pu_kind = pu_types[int(random(0, len(pu_types)))]
@@ -199,10 +211,13 @@ def draw_track():
 
 
 def update_player():
-    global player_x, player_y, player_vy, on_ground, is_sliding, slide_timer, score
+    global player_x, player_y, player_vy, on_ground, is_sliding, slide_timer, score, near_miss_flash
 
     target_x = get_lane_x(current_lane)
     player_x = lerp(player_x, target_x, 0.28)
+
+    if near_miss_flash > 0:
+        near_miss_flash -= 1
 
     if is_sliding:
         slide_timer -= 1
@@ -218,16 +233,17 @@ def update_player():
             on_ground = True
 
     if game_state == STATE_PLAYING:
-        score += 0.25
+        mult = 2 if active_timers["x2"] > 0 else 1
+        score += 0.25 * mult
 
 
 def update_world():
-    global spawn_cooldown, pickup_cooldown, scroll_speed, score, coins, JUMP_VELOCITY
+    global spawn_cooldown, pickup_cooldown, scroll_speed, score, coins, JUMP_VELOCITY, near_miss_flash
 
     if game_state != STATE_PLAYING:
         return
 
-    scroll_speed = min(15.0, 7.0 + score * 0.002)
+    scroll_speed = min(15.5, 7.0 + score * 0.002)
     JUMP_VELOCITY = SUPER_JUMP_VELOCITY if active_timers["shoes"] > 0 else BASE_JUMP_VELOCITY
 
     for k in active_timers:
@@ -242,7 +258,7 @@ def update_world():
     pickup_cooldown -= 1
     if pickup_cooldown <= 0:
         spawn_pickup()
-        pickup_cooldown = 24
+        pickup_cooldown = 26
 
     p_h = get_player_height()
     p_top = player_y - p_h / 2.0
@@ -269,6 +285,13 @@ def update_world():
             else:
                 trigger_game_over("Hit " + obs["kind"] + "!")
                 break
+
+        if (not obs["passed"]) and (obs["y"] - obs["h"] / 2.0 > p_bottom):
+            obs["passed"] = True
+            if abs(player_x - obs_x) < (PLAYER_W + obs["w"] * 0.65):
+                mult = 2 if active_timers["x2"] > 0 else 1
+                score += 15 * mult
+                near_miss_flash = 18
 
         if obs["y"] - obs["h"] / 2.0 > height + 40:
             obstacles.remove(obs)
@@ -377,6 +400,17 @@ def draw_world_and_player():
     feet_y = ground_y + PLAYER_H / 2.0
     draw_y = feet_y - h / 2.0 if is_sliding else player_y
 
+    if active_timers["shield"] > 0:
+        noFill()
+        stroke(90, 220, 255)
+        strokeWeight(3)
+        ellipse(player_x, draw_y, PLAYER_W + 24, h + 24)
+    elif active_timers["jet"] > 0:
+        noFill()
+        stroke(255, 145, 70)
+        strokeWeight(3)
+        ellipse(player_x, draw_y, PLAYER_W + 22, h + 22)
+
     if spr:
         imageMode(CENTER)
         image(spr, player_x, draw_y, PLAYER_W + 10, h + 10)
@@ -400,7 +434,12 @@ def draw_hud():
     text("SCORE: " + str(int(score)), 28, 20)
     text("COINS: " + str(coins), 28, 44)
 
-    y_hud = 72
+    if near_miss_flash > 0:
+        fill(130, 255, 185)
+        textSize(15)
+        text("NEAR MISS +15", 28, 68)
+
+    y_hud = 92 if near_miss_flash > 0 else 72
     textSize(14)
     for k in active_timers:
         if active_timers[k] > 0:
@@ -413,7 +452,35 @@ def draw_hud():
     textSize(14)
     text("RUNNER: " + CHARACTERS[char_index].upper() + " [C] | BEST: " + str(high_score), width - 26, 20)
 
-    if game_state == STATE_GAME_OVER:
+    if game_state == STATE_MENU:
+        fill(0, 0, 0, 150)
+        rectMode(CORNER)
+        rect(0, 0, width, height)
+        fill(255, 255, 255)
+        textSize(34)
+        textAlign(CENTER, CENTER)
+        text("SUBWAY RUSH V1", width / 2.0, height / 2.0 - 65)
+        textSize(17)
+        fill(180, 220, 255)
+        text("A/D or Left/Right: Move   W/Up/Space: Jump", width / 2.0, height / 2.0 - 10)
+        text("S/Down: Slide   C: Runner   P: Pause", width / 2.0, height / 2.0 + 18)
+        fill(120, 245, 175)
+        textSize(20)
+        text("Press ENTER or SPACE to Start", width / 2.0, height / 2.0 + 68)
+
+    elif game_state == STATE_PAUSED:
+        fill(0, 0, 0, 150)
+        rectMode(CORNER)
+        rect(0, 0, width, height)
+        fill(255, 230, 110)
+        textSize(32)
+        textAlign(CENTER, CENTER)
+        text("PAUSED", width / 2.0, height / 2.0 - 15)
+        fill(240, 244, 255)
+        textSize(17)
+        text("Press P to resume", width / 2.0, height / 2.0 + 24)
+
+    elif game_state == STATE_GAME_OVER:
         fill(0, 0, 0, 165)
         rectMode(CORNER)
         rect(0, 0, width, height)
@@ -432,8 +499,8 @@ def setup():
     size(480, 720)
     ground_y = height - 135
     load_game_sprites()
-    reset_game()
-    pursuer_x = player_x
+    reset_entities()
+    pursuer_x = get_lane_x(current_lane)
 
 
 def draw():
@@ -449,14 +516,26 @@ def draw():
 
 
 def keyPressed():
-    global char_index, current_lane, player_vy, on_ground, is_sliding, slide_timer
+    global char_index, current_lane, player_vy, on_ground, is_sliding, slide_timer, game_state
 
     if key == 'c' or key == 'C':
         char_index = (char_index + 1) % len(CHARACTERS)
         return
 
+    if game_state == STATE_MENU:
+        if keyCode == ENTER or keyCode == RETURN or key == ' ':
+            start_new_run()
+        return
+
+    if key == 'p' or key == 'P':
+        if game_state == STATE_PLAYING:
+            game_state = STATE_PAUSED
+        elif game_state == STATE_PAUSED:
+            game_state = STATE_PLAYING
+        return
+
     if (key == 'r' or key == 'R') and game_state == STATE_GAME_OVER:
-        reset_game()
+        start_new_run()
         return
 
     if game_state != STATE_PLAYING:
