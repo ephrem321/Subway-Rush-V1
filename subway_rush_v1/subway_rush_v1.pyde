@@ -333,3 +333,36 @@ def keyPressed():
     if (key == 'r' or key == 'R') and game_state == STATE_GAME_OVER:
         reset_entities()
     _orig_keyPressed()
+
+
+def keyPressed():
+    global char_index, current_lane, player_vy, on_ground, is_sliding, slide_timer
+
+    if key == 'c' or key == 'C':
+        char_index = (char_index + 1) % len(CHARACTERS)
+        return
+
+    if (key == 'r' or key == 'R') and game_state == STATE_GAME_OVER:
+        reset_core_state()
+        reset_entities()
+        return
+
+    if game_state != STATE_PLAYING:
+        return
+
+    if keyCode == LEFT or key == 'a' or key == 'A':
+        if current_lane > 0:
+            current_lane -= 1
+    elif keyCode == RIGHT or key == 'd' or key == 'D':
+        if current_lane < LANE_COUNT - 1:
+            current_lane += 1
+    elif (keyCode == UP or key == 'w' or key == 'W' or key == ' ') and on_ground:
+        is_sliding = False
+        slide_timer = 0
+        player_vy = JUMP_VELOCITY
+        on_ground = False
+    elif keyCode == DOWN or key == 's' or key == 'S':
+        if not on_ground:
+            player_vy = max(player_vy + 9.0, 12.0)
+        is_sliding = True
+        slide_timer = SLIDE_DURATION
