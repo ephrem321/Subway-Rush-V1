@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101720">
+  <meta name="description" content="Play Subway Rush V1 in your browser. Dodge trains, collect coins, and chase your best score. No download needed.">
+  <title>Subway Rush V1 — Play now</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23101720'/%3E%3Cpath d='M16 49 25 15h14l9 34M20 37h24M18 45h28' fill='none' stroke='%23d8ff65' stroke-width='5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main class="layout">
+    <section class="intro" aria-labelledby="title">
+      <a class="repo-link" href="https://github.com/ephrem321/Subway-Rush-V1">↗ View on GitHub</a>
+      <p class="eyebrow"><span></span> READY WHEN YOU ARE</p>
+      <h1 id="title">SUBWAY<br><span>RUSH.</span><small>V1</small></h1>
+      <p class="lead">Three lanes. One more run.</p>
+      <p class="description">Dodge trains, grab coins, and keep moving.<br>Play right here. No download needed.</p>
+      <div class="records" aria-label="Saved progress">
+        <div><span>PERSONAL BEST</span><strong id="best">0</strong></div>
+        <div><span>BANKED COINS</span><strong id="bank">0</strong></div>
+      </div>
+      <details class="guide" open>
+        <summary>How to play</summary>
+        <dl>
+          <div><dt>Change lanes</dt><dd><kbd>←</kbd><kbd>→</kbd> or <kbd>A</kbd><kbd>D</kbd></dd></div>
+          <div><dt>Jump barriers</dt><dd><kbd>↑</kbd> / <kbd>W</kbd> / <kbd>Space</kbd></dd></div>
+          <div><dt>Slide under beams</dt><dd><kbd>↓</kbd> or <kbd>S</kbd></dd></div>
+          <div><dt>Pause · Change runner</dt><dd><kbd>P</kbd> · <kbd>C</kbd></dd></div>
+        </dl>
+        <p>On a phone, swipe on the track or use the buttons. Change lanes to avoid trains.</p>
+        <p><b>Power-ups:</b> shield, coin magnet, double score, super shoes, and jetpack. Collect coins in a row for a combo.</p>
+      </details>
+      <p class="save-note">Your best score, banked coins, and runner are saved in this browser.</p>
+    </section>
+
+    <section class="game-area" aria-label="Subway Rush game">
+      <div class="game-toolbar">
+        <button id="character" type="button" title="Change runner (C)">Runner: <span id="runner">Ava</span> ↻</button>
+        <button id="pause" type="button" disabled title="Pause or resume (P)">Pause <span aria-hidden="true">Ⅱ</span></button>
+      </div>
+      <div class="game-frame">
+        <canvas id="game" width="480" height="720" tabindex="0" aria-label="Subway Rush track. Use arrow keys or WASD to move, jump, and slide.">Your browser needs HTML canvas support to play.</canvas>
+        <div id="overlay" class="overlay">
+          <div class="overlay-content">
+            <span class="route-badge" aria-hidden="true">SR / 01</span>
+            <p id="overlay-kicker" class="eyebrow">THE TRACK IS YOURS</p>
+            <h2 id="overlay-title">Ready to rush?</h2>
+            <p id="overlay-description">Collect coins. Dodge the trains.<br>See how far you can go.</p>
+            <button id="primary" type="button" class="primary" disabled>Loading game…</button>
+            <p id="overlay-hint" class="key-hint">Press Enter or Space to start</p>
+          </div>
+        </div>
+      </div>
+      <div class="touch-controls" aria-label="Game controls">
+        <button type="button" data-action="left" aria-label="Move left"><span aria-hidden="true">←</span><small>LEFT</small></button>
+        <button type="button" data-action="jump" aria-label="Jump"><span aria-hidden="true">↑</span><small>JUMP</small></button>
+        <button type="button" data-action="slide" aria-label="Slide"><span aria-hidden="true">↓</span><small>SLIDE</small></button>
+        <button type="button" data-action="right" aria-label="Move right"><span aria-hidden="true">→</span><small>RIGHT</small></button>
+      </div>
+      <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
+      <noscript><p class="error">Enable JavaScript in your browser to play Subway Rush.</p></noscript>
+    </section>
+  </main>
+  <footer>SUBWAY RUSH V1 <span>Made by <a href="https://github.com/ephrem321">ephrem321</a></span></footer>
+</body>
+</html>
