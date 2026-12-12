@@ -1,0 +1,15 @@
+Pictures for Subway Rush (all original art drawn for this project).
+
+  max_*, luna_*, zane_*, ava_*, rio_*   five runners, each with:
+      run1 run2 run3 run4   4 running frames (seen from BEHIND)
+      jump   slide          other poses
+      front                 front view, only used in the runner shop
+  police_run1..4   the police officer      dog_run1..2   the dog
+  train_front      front of a train        coin          a coin
+  pu_shield pu_magnet pu_jet pu_shoes pu_x2   power-up icons
+
+SOUND: the game makes its own beeps. For that, install the Processing Sound library:
+  Sketch > Import Library > Add Library > search "Sound" > Install
+Without the library the game works, just silently.
+
+SAVED GAME: progress.txt (bank, best score, unlocked runners). Delete it to reset.
